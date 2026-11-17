@@ -29,9 +29,13 @@ exports.issueCertificateIfEligible = async (enrollment, course) => {
     });
 };
 
-// GET /certificates?companyId=&userId=&courseId=
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// GET /certificates?companyId=&userId=&courseId=&search=&perPage=&pageNo=
 // client_admin: own company only. platform_admin: any (companyId optional).
 // user: only ever their own (userId is forced to their own id).
+// search matches the certificate title/number, the course title, and (for
+// admins) the holder's name. perPage defaults to 10, max 100.
 exports.getCertificates = async (req, res) => {
     try {
         let companyId = req.query.companyId;
@@ -49,8 +53,42 @@ exports.getCertificates = async (req, res) => {
         if (userId) filter.userId = userId;
         if (req.query.courseId) filter.courseId = req.query.courseId;
 
-        const certificates = await Certificate.find(filter).sort({ issuedAt: -1 });
-        res.status(200).json({ success: true, data: certificates });
+        const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+        if (search) {
+            const regex = new RegExp(escapeRegex(search), "i");
+            const courseMatch = { title: regex };
+            if (companyId) courseMatch.companyId = companyId;
+            const courses = await Course.find(courseMatch).select("_id").lean();
+
+            const or = [
+                { certificateTitle: regex },
+                { certificateNumber: regex },
+                { courseId: { $in: courses.map((c) => c._id) } },
+            ];
+            // a mobile user only sees their own certificates, so a name search adds nothing for them
+            if (req.user.role !== 'user') {
+                const userMatch = { name: regex };
+                if (companyId) userMatch.companyId = companyId;
+                const users = await User.find(userMatch).select("_id").lean();
+                or.push({ userId: { $in: users.map((u) => u._id) } });
+            }
+            filter.$or = or;
+        }
+
+        const limit = Math.min(parseInt(req.query.perPage, 10) || 10, 100);
+        const page = Math.max(parseInt(req.query.pageNo, 10) || 1, 1);
+        const skip = (page - 1) * limit;
+
+        const [total, certificates] = await Promise.all([
+            Certificate.countDocuments(filter),
+            Certificate.find(filter).sort({ issuedAt: -1 }).skip(skip).limit(limit),
+        ]);
+
+        res.status(200).json({
+            success: true,
+            data: certificates,
+            pagination: { perPage: limit, pageNo: page, total, totalPages: Math.ceil(total / limit) },
+        });
     } catch (error) {
         console.error(error);
         res.status(500).json({ message: "Server error" });

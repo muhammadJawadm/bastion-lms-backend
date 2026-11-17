@@ -17,6 +17,7 @@ const formAssignmentRoutes = require('./routes/formAssignmentRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const billingRoutes = require('./routes/billingRoutes');
 const webhookRoutes = require('./routes/webhookRoutes');
+const legalDocumentRoutes = require('./routes/legalDocumentRoutes');
 
 const app = express();
 
@@ -26,7 +27,9 @@ app.use(cors());
 // must be mounted before express.json() runs on everything else.
 app.use('/webhooks', webhookRoutes);
 
-app.use(express.json());
+// 5mb (default is 100kb) — the legal documents are rich-text HTML and the
+// third-party licenses one in particular can run long.
+app.use(express.json({ limit: '5mb' }));
 
 app.get('/', (req, res) => {
     res.send('Bastion LMS Backend API is running...');
@@ -46,6 +49,7 @@ app.use('/certificates', certificateRoutes);
 app.use('/form-assignments', formAssignmentRoutes);
 app.use('/notifications', notificationRoutes);
 app.use('/billing', billingRoutes);
+app.use('/legal-documents', legalDocumentRoutes);
 
 // 404 fallback — anything not matched above
 app.use((req, res) => {

@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Enrollment = require("../models/Enrollments");
 const Course = require("../models/Courses");
 const Lesson = require("../models/Lesson");
+const User = require("../models/User");
 const { issueCertificateIfEligible } = require("./certificateController");
 const { createNotificationIfEnabled } = require("./notificationController");
 
@@ -269,6 +270,66 @@ exports.getMyCourseDetails = async (req, res) => {
                 chapters,
             },
         });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: "Server error" });
+    }
+};
+
+// GET /enrollments/stats?userId=
+// A person's learning stats: how many courses are assigned / not started /
+// in progress / completed, total time spent, and the per-course breakdown.
+// No userId = your own (the mobile "My Stats" screen). client_admin may pass
+// a userId from their own company; platform_admin any userId. Status groups
+// match My Courses (overdue counts as inProgress, waived as completed).
+exports.getUserStats = async (req, res) => {
+    try {
+        let userId = req.user.id;
+        if (req.query.userId && req.user.role !== 'user') userId = req.query.userId;
+        if (req.user.role === 'user' && req.query.userId && String(req.query.userId) !== String(req.user.id)) {
+            return res.status(403).json({ message: "Forbidden" });
+        }
+        if (!mongoose.Types.ObjectId.isValid(userId)) {
+            return res.status(400).json({ message: "Invalid user id" });
+        }
+
+        if (String(userId) !== String(req.user.id)) {
+            const target = await User.findById(userId).select('companyId').lean();
+            if (!target) {
+                return res.status(404).json({ message: "User not found" });
+            }
+            if (req.user.role === 'client_admin' && String(target.companyId) !== String(req.user.companyId)) {
+                return res.status(403).json({ message: "Forbidden" });
+            }
+        }
+
+        const enrollments = await Enrollment.find({ userId }).sort({ updatedAt: -1 }).lean();
+        const courses = await Course.find({ _id: { $in: enrollments.map((e) => e.courseId) } })
+            .select('title category').lean();
+        const courseById = Object.fromEntries(courses.map((c) => [String(c._id), c]));
+
+        const summary = { totalAssigned: enrollments.length, notStarted: 0, inProgress: 0, completed: 0, totalTimeSpentMinutes: 0 };
+        const data = enrollments.map((e) => {
+            const status = toMobileStatus(e.status);
+            summary[status] += 1;
+            const timeSpentMinutes = e.timeSpentMinutes || 0;
+            summary.totalTimeSpentMinutes += timeSpentMinutes;
+
+            const course = courseById[String(e.courseId)];
+            return {
+                enrollmentId: e._id,
+                courseID: e.courseId,
+                title: course ? course.title : null,
+                category: course ? course.category : null,
+                status,
+                progress: e.progressPct,
+                timeSpentMinutes,
+                dueDate: e.dueDate,
+                completedOn: status === "completed" ? e.completionAt : null,
+            };
+        });
+
+        res.status(200).json({ success: true, data: { userId, summary, courses: data } });
     } catch (error) {
         console.error(error);
         res.status(500).json({ message: "Server error" });
