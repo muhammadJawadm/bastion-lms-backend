@@ -3,3 +3,8 @@ node_modules
 postman
 scripts
 dist
+
+# Firebase service account keys — secrets, never commit
+*firebase-adminsdk*.json
+firebase-service-account*.json
+secrets/

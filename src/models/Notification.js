@@ -15,10 +15,21 @@ const notificationSchema = new mongoose.Schema({
         type: String,
         required: true,
     },
+    // optional message text under the title
+    body: {
+        type: String,
+        default: null,
+    },
     type: {
         type: String,
-        enum: ['default', 'course', 'form', 'success', 'warning'],
+        enum: ['default', 'course', 'form', 'success', 'warning', 'announcement'],
         default: 'default',
+    },
+    // set when this came from a Super Admin's push (PushCampaign)
+    campaignId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'PushCampaign',
+        default: null,
     },
     buttonText: {
         type: String,
