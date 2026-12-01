@@ -18,7 +18,7 @@ const deviceTokenSchema = new mongoose.Schema({
     platform: {
         type: String,
         enum: ['android', 'ios', 'web'],
-        required: true,
+        // optional, informational only — sending works the same for all
     },
 },
     { timestamps: true }

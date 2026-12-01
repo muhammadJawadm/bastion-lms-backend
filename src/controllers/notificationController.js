@@ -114,42 +114,53 @@ exports.getUnreadCount = async (req, res) => {
     }
 };
 
-// POST /notifications/device-token   { token, platform: android|ios|web }
+// the FCM token may be sent as `fcmToken` (or `token`)
+const readFcmToken = (body) => {
+    const value = (body && (body.fcmToken || body.token)) || "";
+    return typeof value === "string" ? value.trim() : "";
+};
+
+// POST /notifications/device-token   { fcmToken, platform?: android|ios|web }
+// Saves/updates the caller's FCM token (the user comes from the auth JWT).
 // The app calls this after login and whenever Firebase rotates the token.
 // Safe to repeat; a token already held by another account moves to the caller.
 exports.registerDeviceToken = async (req, res) => {
-    const { token, platform } = req.body;
-    if (typeof token !== "string" || !token.trim()) {
-        return res.status(400).json({ message: "token is required" });
+    const token = readFcmToken(req.body);
+    const platform = req.body && req.body.platform;
+    if (!token) {
+        return res.status(400).json({ message: "fcmToken is required" });
     }
-    if (!["android", "ios", "web"].includes(platform)) {
+    if (platform && !["android", "ios", "web"].includes(platform)) {
         return res.status(400).json({ message: "platform must be android, ios or web" });
     }
 
     try {
+        const update = { userId: req.user.id };
+        if (platform) update.platform = platform;
+
         await DeviceToken.findOneAndUpdate(
-            { token: token.trim() },
-            { $set: { userId: req.user.id, platform } },
+            { token },
+            { $set: update },
             { upsert: true, new: true, runValidators: true }
         );
-        res.status(200).json({ success: true, message: "Device registered for push notifications" });
+        res.status(200).json({ success: true, message: "FCM token saved" });
     } catch (error) {
         console.error(error);
         res.status(500).json({ message: "Server error" });
     }
 };
 
-// DELETE /notifications/device-token   { token }
+// DELETE /notifications/device-token   { fcmToken }
 // The app calls this on logout (BEFORE dropping the auth token), so the phone
 // stops receiving this account's pushes. Only removes the caller's own.
 exports.removeDeviceToken = async (req, res) => {
-    const { token } = req.body || {};
-    if (typeof token !== "string" || !token.trim()) {
-        return res.status(400).json({ message: "token is required" });
+    const token = readFcmToken(req.body);
+    if (!token) {
+        return res.status(400).json({ message: "fcmToken is required" });
     }
 
     try {
-        await DeviceToken.deleteOne({ token: token.trim(), userId: req.user.id });
+        await DeviceToken.deleteOne({ token, userId: req.user.id });
         res.status(200).json({ success: true, message: "Device removed" });
     } catch (error) {
         console.error(error);
