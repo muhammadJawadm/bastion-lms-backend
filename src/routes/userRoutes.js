@@ -17,6 +17,7 @@ const {
     getUser,
     updateUser,
     changePassword,
+    adminResetPassword,
     deleteUser,
 } = require('../controllers/userController');
 
@@ -35,6 +36,7 @@ router.get('/', verifyToken, requireRole('client_admin', 'platform_admin'), getU
 router.post('/', verifyToken, requireRole('client_admin', 'platform_admin'), addUser);
 router.post('/company-admins', verifyToken, requireRole('platform_admin'), createCompanyAdmin);
 router.patch('/:id/change-password', verifyToken, changePassword);
+router.patch('/:id/reset-password', verifyToken, requireRole('client_admin', 'platform_admin'), adminResetPassword);
 router.get('/:id', verifyToken, getUser);
 router.patch('/:id', verifyToken, updateUser);
 router.delete('/:id', verifyToken, deleteUser);

@@ -7,6 +7,7 @@ const Otp = require('../models/Otp');
 const { sendEmail, sendCredentialsEmail } = require('../utils/sendEmail');
 const jwt = require('../utils/jwt');
 const TenantBilling = require('../models/TenantBilling');
+const { DEACTIVATED_MESSAGE } = require('../middlewares/verifyToken');
 
 // POST /users/register
 // Company admin signup — creates the Company (tenant) and its first
@@ -279,6 +280,9 @@ exports.verifyOtp = async (req, res) => {
         if (otpEntry.expiresAt < new Date() || otpEntry.otp !== otp) {
             return res.status(400).json({ message: 'Invalid OTP' });
         }
+        if (user.isActive === false) {
+            return res.status(403).json({ success: false, message: DEACTIVATED_MESSAGE });
+        }
         user.is_verified = true;
         await user.save();
 
@@ -482,6 +486,11 @@ exports.loginUser = async (req, res) => {
             return res.status(400).json({ message: 'Invalid password' });
         }
 
+        // checked after the password, so account status isn't revealed to anyone else
+        if (user.isActive === false) {
+            return res.status(403).json({ success: false, message: DEACTIVATED_MESSAGE });
+        }
+
         if (!user.is_verified) {
             return res.status(403).json({ message: 'Please verify your account with the OTP sent to your email before logging in' });
         }
@@ -560,6 +569,47 @@ exports.updateUser = async (req, res) => {
         });
     } catch (error) {
         res.status(500).json({ message: error.message });
+    }
+};
+
+// PATCH /users/:id/reset-password   { password }  (client_admin or platform_admin — route-gated)
+// An admin sets a temporary password for someone else; that person is made to
+// choose their own at next login. PATCH /users/:id never writes passwords.
+exports.adminResetPassword = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const password = req.body && req.body.password;
+
+        if (typeof password !== 'string' || password.length < 8) {
+            return res.status(400).json({ message: 'password is required and must be at least 8 characters' });
+        }
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+        // your own password goes through change-password, which asks for the current one
+        if (String(req.user.id) === String(id)) {
+            return res.status(400).json({ message: 'Use change-password to change your own password' });
+        }
+
+        const user = await User.findById(id);
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+        if (user.role === 'platform_admin') {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
+        if (req.user.role === 'client_admin' && String(user.companyId) !== String(req.user.companyId)) {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
+
+        user.password = await bcrypt.hash(password, 10);
+        user.mustChangePassword = true;
+        await user.save();
+
+        res.status(200).json({ success: true, message: 'Password reset', mustChangePassword: user.mustChangePassword });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: 'Server error' });
     }
 };
 
